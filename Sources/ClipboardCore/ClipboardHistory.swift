@@ -41,8 +41,9 @@ public struct ClipboardHistory: Codable {
     public mutating func add(items: [[String: Data]]) {
         let items = items.filter { !$0.isEmpty }
         guard !items.isEmpty else { return }
+        let entry = entries.first { $0.items == items } ?? ClipboardEntry(items: items)
         entries.removeAll { $0.items == items }
-        entries.insert(ClipboardEntry(items: items), at: 0)
+        entries.insert(entry, at: 0)
         if entries.count > Self.limit {
             entries.removeLast(entries.count - Self.limit)
         }

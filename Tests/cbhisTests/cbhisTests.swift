@@ -37,4 +37,72 @@ final class ClipboardHistoryTests: XCTestCase {
         XCTAssertEqual(decoded.entries.count, 1000)
         XCTAssertEqual(decoded.entries.last?.text, "999")
     }
+
+    func testAddingUnchangedCurrentItemPreservesItsIdentity() {
+        var history = ClipboardHistory()
+        history.add(items: item("current"))
+        let originalID = history.entries[0].id
+        history.add(items: item("current"))
+        XCTAssertEqual(history.entries.count, 1)
+        XCTAssertEqual(history.entries[0].id, originalID)
+    }
+
+    func testAddingAndReorderingDoNotRewriteExistingPayload() throws {
+        let directory = try makeHistoryDirectory()
+        let persistence = ClipboardHistoryPersistence(directory: directory)
+        var history = try persistence.load()
+        let image = [["public.png": Data([0, 1, 2]), "public.tiff": Data([3, 4, 5])]]
+        history.add(items: image)
+        try persistence.save(history)
+
+        let payload = directory.appendingPathComponent("entries/\(history.entries[0].id.uuidString).json")
+        let fileManager = FileManager.default
+        let oldDate = Date(timeIntervalSince1970: 1_000_000_000)
+        try fileManager.setAttributes([.modificationDate: oldDate], ofItemAtPath: payload.path)
+
+        history.add(items: item("new"))
+        try persistence.save(history)
+        XCTAssertEqual(try fileManager.attributesOfItem(atPath: payload.path)[.modificationDate] as? Date, oldDate)
+        XCTAssertEqual(try ClipboardHistoryPersistence(directory: directory).load().entries, history.entries)
+
+        history.add(items: image)
+        try persistence.save(history)
+        XCTAssertEqual(try fileManager.attributesOfItem(atPath: payload.path)[.modificationDate] as? Date, oldDate)
+        XCTAssertEqual(try fileManager.contentsOfDirectory(atPath: payload.deletingLastPathComponent().path).count, 2)
+        XCTAssertEqual(try ClipboardHistoryPersistence(directory: directory).load().entries, history.entries)
+    }
+
+    func testMigrationKeepsLegacyHistoryUntilIndexCommits() throws {
+        let directory = try makeHistoryDirectory()
+        let legacy = directory.appendingPathComponent("history.json")
+        let order = directory.appendingPathComponent("order.json")
+        let original = ClipboardHistory(entries: [
+            ClipboardEntry(items: item("legacy")),
+            ClipboardEntry(items: [["public.png": Data([1, 2, 3])], ["public.tiff": Data([4, 5])]])
+        ])
+        let legacyData = try JSONEncoder().encode(original)
+        try legacyData.write(to: legacy)
+
+        let persistence = ClipboardHistoryPersistence(directory: directory)
+        let history = try persistence.load()
+        XCTAssertEqual(history.entries, original.entries)
+
+        // Block the index replacement after the payload writes succeed.
+        try FileManager.default.createDirectory(at: order, withIntermediateDirectories: false)
+        XCTAssertThrowsError(try persistence.save(history))
+        XCTAssertEqual(try Data(contentsOf: legacy), legacyData)
+        try FileManager.default.removeItem(at: order)
+
+        let retry = ClipboardHistoryPersistence(directory: directory)
+        try retry.save(retry.load())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.path))
+        XCTAssertEqual(try ClipboardHistoryPersistence(directory: directory).load().entries, original.entries)
+    }
+
+    private func makeHistoryDirectory() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        addTeardownBlock { try FileManager.default.removeItem(at: directory) }
+        return directory
+    }
 }
