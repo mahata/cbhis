@@ -103,7 +103,7 @@ final class HotKey {
             guard let event = event, let userData = userData else { return OSStatus(eventNotHandledErr) }
             var id = EventHotKeyID()
             guard GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
-                                    MemoryLayout<EventHotKeyID>.size, nil, &id) == noErr,
+                                    UInt32(MemoryLayout<EventHotKeyID>.size), nil, &id) == noErr,
                   id.signature == OSType(0x43424849), id.id == 1 else { return OSStatus(eventNotHandledErr) }
             Unmanaged<HotKey>.fromOpaque(userData).takeUnretainedValue().action()
             return noErr
@@ -181,11 +181,37 @@ struct SearchView: View {
     }
 }
 
+struct KeyRecorder: NSViewRepresentable {
+    let onKey: (NSEvent) -> Void
+
+    final class RecorderView: NSView {
+        var onKey: ((NSEvent) -> Void)?
+        override var acceptsFirstResponder: Bool { true }
+        override func keyDown(with event: NSEvent) { onKey?(event) }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, let window = self.window else { return }
+                window.makeFirstResponder(self)
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> RecorderView {
+        let view = RecorderView()
+        view.onKey = onKey
+        return view
+    }
+
+    func updateNSView(_ view: RecorderView, context: Context) {
+        view.onKey = onKey
+    }
+}
+
 struct ShortcutView: View {
     let hotKey: HotKey
     @State private var label: String
     @State private var message: String
-    @State private var monitor: Any?
 
     init(hotKey: HotKey) {
         self.hotKey = hotKey
@@ -199,12 +225,7 @@ struct ShortcutView: View {
             Text(label).font(.title)
             Text("Press a key combination with Command, Control, or Option.")
             if !message.isEmpty { Text(message).foregroundColor(.red) }
-            Button("Done") { NSApp.keyWindow?.close() }.keyboardShortcut(.defaultAction)
-        }
-        .padding(30)
-        .onAppear {
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-                guard event.window === NSApp.keyWindow, event.window?.title == "Set Shortcut" else { return event }
+            KeyRecorder { event in
                 let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
                 var modifiers: UInt32 = 0
                 var prefix = ""
@@ -214,7 +235,7 @@ struct ShortcutView: View {
                 if flags.contains(.command) { modifiers |= UInt32(cmdKey); prefix += "⌘" }
                 guard modifiers & UInt32(cmdKey | controlKey | optionKey) != 0 else {
                     message = "Include Command, Control, or Option."
-                    return nil
+                    return
                 }
                 let key = event.charactersIgnoringModifiers?.uppercased() ?? ""
                 let name = key.isEmpty || key.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
@@ -226,13 +247,11 @@ struct ShortcutView: View {
                 } else {
                     message = "Shortcut unavailable. Choose another."
                 }
-                return nil
             }
+            .frame(width: 1, height: 1)
+            Button("Done") { NSApp.keyWindow?.close() }
         }
-        .onDisappear {
-            if let monitor = monitor { NSEvent.removeMonitor(monitor) }
-            monitor = nil
-        }
+        .padding(30)
     }
 }
 
