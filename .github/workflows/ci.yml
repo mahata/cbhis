@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run tests
+        run: swift test
+      - name: Build release app bundle
+        run: ./build-app.sh
+      - name: Verify release app bundle
+        run: |
+          test -x .build/cbhis.app/Contents/MacOS/cbhis
+          plutil -lint .build/cbhis.app/Contents/Info.plist
+          test "$(plutil -extract CFBundleExecutable raw .build/cbhis.app/Contents/Info.plist)" = cbhis
