@@ -176,12 +176,11 @@ struct SearchView: View {
             } else {
                 List(entries) { entry in
                     Button(action: { copy(entry) }) {
-                        VStack(alignment: .leading) {
-                            Text(entry.text ?? "Non-text clipboard item")
-                                .lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
-                            if entry.text == nil {
-                                Text(entry.items.flatMap { $0.keys }.sorted().joined(separator: ", "))
-                                    .font(.caption).foregroundColor(.secondary).lineLimit(1)
+                        Group {
+                            if let text = entry.text {
+                                Text(text).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
+                            } else {
+                                NonTextHistoryRow(entry: entry)
                             }
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain)
@@ -192,6 +191,36 @@ struct SearchView: View {
         .padding()
         .frame(minWidth: 450, minHeight: 350)
         .onAppear { searchFocused = true }
+    }
+}
+
+private struct NonTextHistoryRow: View {
+    let entry: ClipboardEntry
+    @Environment(\.displayScale) private var displayScale
+    @State private var thumbnail: CGImage?
+    private let thumbnailSize: CGFloat = 64
+
+    var body: some View {
+        HStack {
+            if let thumbnail {
+                Image(decorative: thumbnail, scale: displayScale)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: thumbnailSize, height: thumbnailSize)
+            }
+            VStack(alignment: .leading) {
+                Text("Non-text clipboard item")
+                Text(entry.items.flatMap { $0.keys }.sorted().joined(separator: ", "))
+                    .font(.caption).foregroundColor(.secondary).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .task(id: displayScale) {
+            let image = await entry.imageThumbnail(maxPixelSize: Int((thumbnailSize * displayScale).rounded(.up)))
+            if !Task.isCancelled {
+                thumbnail = image
+            }
+        }
     }
 }
 

@@ -1,5 +1,9 @@
 import XCTest
 @testable import ClipboardCore
+#if os(macOS)
+import ImageIO
+import UniformTypeIdentifiers
+#endif
 
 final class ClipboardHistoryTests: XCTestCase {
     private func item(_ text: String) -> [[String: Data]] {
@@ -106,3 +110,65 @@ final class ClipboardHistoryTests: XCTestCase {
         return directory
     }
 }
+
+#if os(macOS)
+final class ClipboardImageThumbnailTests: XCTestCase {
+    func testDownsamplesStoredImageWithoutChangingItsAspectRatio() async throws {
+        let png = try imageData(type: .png, width: 512, height: 256)
+        let history = ClipboardHistory(entries: [ClipboardEntry(items: [[UTType.png.identifier: png]])])
+        let data = try JSONEncoder().encode(history)
+        let restored = try JSONDecoder().decode(ClipboardHistory.self, from: data)
+
+        let thumbnail = await restored.entries[0].imageThumbnail(maxPixelSize: 128)
+
+        XCTAssertEqual(thumbnail?.width, 128)
+        XCTAssertEqual(thumbnail?.height, 64)
+    }
+
+    func testFallsBackToValidTIFFAfterCorruptPNGData() async throws {
+        let tiff = try imageData(type: .tiff, width: 32, height: 64)
+        let invalidPNG = Data([1, 2, 3])
+        let entry = ClipboardEntry(items: [
+            [UTType.png.identifier: invalidPNG],
+            [UTType.png.identifier: invalidPNG, UTType.tiff.identifier: tiff],
+        ])
+
+        let thumbnail = await entry.imageThumbnail(maxPixelSize: 64)
+
+        XCTAssertEqual(thumbnail?.width, 32)
+        XCTAssertEqual(thumbnail?.height, 64)
+    }
+
+    func testUsesOneImageFromTheFirstItemWithADecodableRepresentation() async throws {
+        let png = try imageData(type: .png, width: 64, height: 32)
+        let tiff = try imageData(type: .tiff, width: 32, height: 64)
+        let entry = ClipboardEntry(items: [[UTType.tiff.identifier: tiff], [UTType.png.identifier: png]])
+
+        let thumbnail = await entry.imageThumbnail(maxPixelSize: 64)
+
+        XCTAssertEqual(thumbnail?.width, 32)
+        XCTAssertEqual(thumbnail?.height, 64)
+    }
+
+    func testDoesNotPreviewNonImageRepresentations() async throws {
+        let png = try imageData(type: .png, width: 64, height: 32)
+        let entry = ClipboardEntry(items: [[UTType.data.identifier: png, UTType.png.identifier: Data([1, 2, 3])]])
+
+        let thumbnail = await entry.imageThumbnail(maxPixelSize: 64)
+
+        XCTAssertNil(thumbnail)
+    }
+
+    private func imageData(type: UTType, width: Int, height: Int) throws -> Data {
+        let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                             bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        let image = try XCTUnwrap(context.makeImage())
+        let data = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        return data as Data
+    }
+}
+#endif
