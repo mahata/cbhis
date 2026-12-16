@@ -1,6 +1,6 @@
 import Foundation
 
-public struct ClipboardEntry: Codable, Equatable, Identifiable {
+public struct ClipboardEntry: Codable, Equatable, Identifiable, Sendable {
     public let id: UUID
     public let items: [[String: Data]]
 
